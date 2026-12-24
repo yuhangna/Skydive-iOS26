@@ -1,0 +1,57 @@
+name: Skydive iOS 26
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ios26.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: JuanQuenga/skydive-ios
+          ref: 10456012c84261a648005dc594c07bde4c5a5370
+          persist-credentials: false
+      - name: Set iOS 26 minimum
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          for name, count in [('project.yml', 2), ('Runtime/Package.swift', 1)]:
+              p = Path(name)
+              s = p.read_text()
+              assert s.count('"27.0"') == count, name
+              p.write_text(s.replace('"27.0"', '"26.0"'))
+          PY
+      - name: Prepare tools
+        run: |
+          brew install xcodegen ripgrep
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o "$RUNNER_TEMP/rustup.sh"
+            sh "$RUNNER_TEMP/rustup.sh" -y --profile minimal --no-modify-path
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build unsigned IPA and run tests
+        run: bash Scripts/build-macos.sh
+      - name: Check app and extension minimum OS
+        run: |
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('.build/cell-use-demo-unsigned.ipa') as z:
+              apps = [n for n in z.namelist() if n.endswith(('.app/Info.plist', '.appex/Info.plist'))]
+              assert apps
+              for n in apps:
+                  v = plistlib.loads(z.read(n))['MinimumOSVersion']
+                  print(n, v)
+                  assert tuple(map(int,v.split('.'))) <= (26,4,2), v
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: Skydive-unsigned-experimental
+          path: .build/cell-use-demo-unsigned.ipa
+          if-no-files-found: warn
+          retention-days: 3
